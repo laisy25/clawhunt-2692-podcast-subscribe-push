@@ -19,7 +19,7 @@ DROP/CREATE 后执行 alembic upgrade head 建立，每例前 TRUNCATE。
 
   PODCAST_PG_BIN=<pg16 bin> python scripts/collect_evidence.py
   # 已写入 evidence\tests.txt（2042 字符）
-  # 测试汇总：======================= 129 passed, 1 warning in 32.74s =======================
+  # 测试汇总：======================= 129 passed, 1 warning in 30.37s =======================
   # 已写入 evidence\pg-version.txt（245 字符）
   # 已写入 evidence\pg-ddl.sql（13774 字符）
   # COLLECT_EXIT=0
@@ -27,17 +27,17 @@ DROP/CREATE 后执行 alembic upgrade head 建立，每例前 TRUNCATE。
 ## 2) 四条验收各自单独跑（另一临时实例）
 
   python -m pytest tests/test_publish_dedupe.py::test_second_publish_does_not_resend -q
-  # 1 passed, 1 warning in 1.62s   exit=0
+  # 1 passed, 1 warning in 3.05s   exit=0
   python -m pytest tests/test_publish_dedupe.py::test_duplicate_trigger_does_not_resend -q
-  # 1 passed, 1 warning in 1.58s   exit=0
+  # 1 passed, 1 warning in 1.76s   exit=0
   python -m pytest tests/test_quota_skip.py::test_zero_quota_user_is_skipped_without_api_call -q
-  # 1 passed, 1 warning in 1.54s   exit=0
+  # 1 passed, 1 warning in 1.70s   exit=0
   python -m pytest tests/test_retry.py::test_5xx_retries_three_times_then_fails -q
-  # 1 passed, 1 warning in 1.49s   exit=0
+  # 1 passed, 1 warning in 1.67s   exit=0
   python -m pytest tests/test_publish_dedupe.py::test_unpublish_mid_push_cancels_remaining -q
-  # 1 passed, 1 warning in 1.73s   exit=0
+  # 1 passed, 1 warning in 1.90s   exit=0
   python -m pytest tests/test_rate_limit_integration.py -q
-  # 4 passed, 1 warning in 2.38s   exit=0
+  # 4 passed, 1 warning in 2.94s   exit=0
 
 ## 3) 迁移单独往返（独立空库，证明 upgrade/downgrade 都能执行）
 
@@ -64,16 +64,27 @@ DROP/CREATE 后执行 alembic upgrade head 建立，每例前 TRUNCATE。
   # CLEANED_ROOT_EXISTS=False
   # PORT_LISTENERS_AFTER_STOP=0
 
-## 6) 复核轮（2026-12-13）：采集脚本的失败路径
+## 6) 第二轮复核（2026-12-13）：PG 客户端定位与"全有或全无"写入
 
-  # 未设 PODCAST_PG_BIN、PATH 里也没有 psql/pg_dump：
+  # 定位顺序：PODCAST_PG_BIN → 仓库同级 _pg/ext/pgsql/bin → 上两级 _pg/ext/pgsql/bin → PATH
+
+  # 6.1 三处都没有、PATH 里也没有 psql/pg_dump：
   python scripts/collect_evidence.py
-  # 找不到 psql：请设置 PODCAST_PG_BIN 指向 PostgreSQL 16 的 bin 目录（当前尝试 <repo>/../../_pg/ext/pgsql/bin），
-  # 或把 psql 放进 PATH 后重跑。
-  # COLLECT_EXIT=1   evidence 三个文件的 hash 与上一版完全一致（失败时不改写证据）
+  # 找不到 psql：请设置 PODCAST_PG_BIN 指向 PostgreSQL 16 的 bin 目录
+  #   （已尝试 <repo>/../_pg/ext/pgsql/bin/psql.exe、<repo>/../../_pg/ext/pgsql/bin/psql.exe，PATH 里也没有）
+  # COLLECT_EXIT=1   三个 evidence 文件 hash 不变
 
-  # 按文档设置 PODCAST_PG_BIN 后重跑（第 1 节的数字即该次输出）：COLLECT_EXIT=0，
-  # tests.txt / pg-version.txt / pg-ddl.sql 全部重新生成。
+  # 6.2 不设 PODCAST_PG_BIN、只把 PostgreSQL 放到仓库同级 _pg：
+  # COLLECT_EXIT=0   129 passed，tests.txt / pg-version.txt / pg-ddl.sql 正常生成（同级回退可用）
+
+  # 6.3 psql/pg_dump 存在但返回非 0（用同名假 exe 模拟）：
+  # 测试 129 passed 之后 psql / pg_dump 失败：
+  # pg-version 未生成：psql 失败：
+  # pg-ddl 未生成：pg_dump 失败：
+  # 本次未写入任何 evidence 文件（保留上一份完整证据），exit 1
+  # COLLECT_EXIT=1   三个文件 hash 不变 —— 不再出现"新 tests.txt + 旧 pg-version/pg-ddl"的半截证据
+
+  # 按文档设置 PODCAST_PG_BIN 后重跑（第 1 节的数字即该次输出）：COLLECT_EXIT=0。
 
 ## 结论
 

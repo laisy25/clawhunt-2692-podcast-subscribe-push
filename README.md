@@ -44,12 +44,15 @@ python -m pytest          # 129 passed
 重新生成 `evidence/`（测试输出 + PostgreSQL 版本 + 实际 DDL）：
 
 ```bash
-export PODCAST_PG_BIN=/path/to/pgsql/bin   # PostgreSQL 16 的 bin 目录；或把 psql/pg_dump 放进 PATH
+export PODCAST_PG_BIN=/path/to/pgsql/bin   # PostgreSQL 16 的 bin 目录；不设则找仓库同级/上两级 _pg 或 PATH
 python scripts/collect_evidence.py
 ```
 
-脚本先定位 `psql` / `pg_dump`（找不到就立即报错退出，不会先跑完测试再留半截证据），
-再跑全量测试并导出 `evidence/tests.txt`、`evidence/pg-version.txt`、`evidence/pg-ddl.sql`。
+脚本先定位 `psql` / `pg_dump`：查找顺序是 `PODCAST_PG_BIN` → 仓库同级与上两级的
+`_pg/ext/pgsql/bin` → `PATH`，都没有就立即报错退出（不会先跑完测试再留半截证据）。
+然后跑全量测试、查数据库版本、导 DDL，**三项都成功才一次性写** `evidence/tests.txt`、
+`evidence/pg-version.txt`、`evidence/pg-ddl.sql`；任一项失败（测试非 0、psql/pg_dump 失败）
+则三个文件都不改写，只打印诊断并以 exit 1 退出。
 
 测试**不用 SQLite、不用 `create_all` 绕迁移**：会话级 `DROP/CREATE DATABASE` 后
 `alembic upgrade head`，每个用例前 `TRUNCATE` 全部业务表。原因是去重与批次闭合

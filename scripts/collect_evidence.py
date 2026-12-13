@@ -2,16 +2,18 @@
 
 用法（仓库根目录）：
 
-    python scripts/collect_evidence.py
+    PODCAST_PG_BIN=/path/to/pgsql/bin python scripts/collect_evidence.py
 
-依赖：本机可用的 PostgreSQL 16 客户端（``pg_dump``/``psql``），路径取 ``PODCAST_PG_BIN``，
-默认是 ../../_pg/ext/pgsql/bin。生成的三个文件都强制写成 UTF-8 + LF，
+依赖：本机可用的 PostgreSQL 16 客户端（``pg_dump``/``psql``）。查找顺序是
+``PODCAST_PG_BIN`` → 仓库同级的 ``_pg/ext/pgsql/bin`` → PATH；都找不到时**直接报错退出**，
+不会先跑完测试再写半截证据。生成的三个文件都强制写成 UTF-8 + LF，
 避免 Windows 下 CRLF 让下游统计字数/断言解析出错。
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -39,10 +41,24 @@ def write(path: Path, text: str) -> None:
 
 
 def pg_binary(name: str) -> str:
+    """定位 ``psql`` / ``pg_dump``：PODCAST_PG_BIN → 仓库同级 _pg → PATH。
+
+    三者都没有时明确报错（而不是把命令名直接交给 subprocess 去吃
+    ``FileNotFoundError``），避免出现"测试跑完了、证据文件却是半截"的情况。
+    """
+    exe = name + (".exe" if os.name == "nt" else "")
     override = os.environ.get("PODCAST_PG_BIN")
     base = Path(override) if override else DEFAULT_PG_BIN
-    candidate = base / (name + (".exe" if os.name == "nt" else ""))
-    return str(candidate if candidate.exists() else name)
+    candidate = base / exe
+    if candidate.exists():
+        return str(candidate)
+    found = shutil.which(name)
+    if found:
+        return found
+    raise SystemExit(
+        f"找不到 {name}：请设置 PODCAST_PG_BIN 指向 PostgreSQL 16 的 bin 目录"
+        f"（当前尝试 {candidate}），或把 {name} 放进 PATH 后重跑。"
+    )
 
 
 def run_pytest(env: dict[str, str]) -> str:
@@ -62,7 +78,7 @@ def run_pytest(env: dict[str, str]) -> str:
     return output
 
 
-def pg_version() -> str:
+def pg_version() -> tuple[str, bool]:
     query = (
         "select version();"
         " select current_database(), pg_encoding_to_char(encoding), datcollate, datctype"
@@ -93,11 +109,11 @@ def pg_version() -> str:
         errors="replace",
     )
     if result.returncode != 0:
-        return f"psql 失败：{result.stderr.strip()}"
-    return result.stdout.strip()
+        return f"psql 失败：{result.stderr.strip()}", False
+    return result.stdout.strip(), True
 
 
-def pg_ddl() -> str:
+def pg_ddl() -> tuple[str, bool]:
     result = subprocess.run(
         [
             pg_binary("pg_dump"),
@@ -120,11 +136,15 @@ def pg_ddl() -> str:
         errors="replace",
     )
     if result.returncode != 0:
-        return f"-- pg_dump 失败：{result.stderr.strip()}\n"
-    return result.stdout
+        return f"pg_dump 失败：{result.stderr.strip()}", False
+    return result.stdout, True
 
 
 def main() -> int:
+    # 先确认证据工具可用：缺 psql/pg_dump 时立刻失败，避免"测试跑了、证据却是半截"
+    pg_binary("psql")
+    pg_binary("pg_dump")
+
     env = os.environ.copy()
     env["PODCAST_DATABASE_URL"] = DATABASE_URL
     env.setdefault("PODCAST_TEST_PG_HOST", PG["host"])
@@ -138,15 +158,26 @@ def main() -> int:
     summary = [line for line in tests.splitlines() if " passed" in line or " failed" in line]
     print("测试汇总：" + (summary[-1] if summary else "（未找到汇总行）"))
 
-    write(
-        EVIDENCE_DIR / "pg-version.txt",
-        "测试库 PostgreSQL 版本与编码（psql 直查）：\n\n" + pg_version() + "\n",
-    )
-    write(
-        EVIDENCE_DIR / "pg-ddl.sql",
-        "-- 由 scripts/collect_evidence.py 调用 pg_dump --schema-only 生成\n" + pg_ddl(),
-    )
-    return 0 if "[exit code] 0" in tests else 1
+    version_text, version_ok = pg_version()
+    if version_ok:
+        write(
+            EVIDENCE_DIR / "pg-version.txt",
+            "测试库 PostgreSQL 版本与编码（psql 直查）：\n\n" + version_text + "\n",
+        )
+    else:
+        # 不写错误文本冒充证据：失败时保留上一份真实证据，并以非零码退出
+        print("pg-version 未生成：" + version_text)
+
+    ddl_text, ddl_ok = pg_ddl()
+    if ddl_ok:
+        write(
+            EVIDENCE_DIR / "pg-ddl.sql",
+            "-- 由 scripts/collect_evidence.py 调用 pg_dump --schema-only 生成\n" + ddl_text,
+        )
+    else:
+        print("pg-ddl 未生成：" + ddl_text)
+
+    return 0 if ("[exit code] 0" in tests and version_ok and ddl_ok) else 1
 
 
 if __name__ == "__main__":

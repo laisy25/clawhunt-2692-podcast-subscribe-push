@@ -91,7 +91,7 @@ WHERE id = :id AND remaining_quota > 0
 | 状态机并发发布 | `SELECT ... FOR UPDATE` 锁节目行，串行化状态迁移 |
 | 额度并发扣减 | 条件 `UPDATE ... WHERE remaining_quota > 0` |
 
-锁顺序固定为：节目行（状态机）→ 批次行（计数自增）→ 明细行（唯一索引）。
+锁顺序固定为：节目行（状态机）→ 明细行（唯一索引抢占）→ 额度行（条件更新）→ 批次行（计数自增）。
 批次计数用 `UPDATE ... SET sent = sent + 1` 的自增，不做"读-改-写"，避免丢更新。
 
 ## 8. 崩溃恢复

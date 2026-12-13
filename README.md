@@ -41,6 +41,16 @@ export PODCAST_DATABASE_URL="postgresql+psycopg://${PODCAST_TEST_PG_USER}@${PODC
 python -m pytest          # 129 passed
 ```
 
+重新生成 `evidence/`（测试输出 + PostgreSQL 版本 + 实际 DDL）：
+
+```bash
+export PODCAST_PG_BIN=/path/to/pgsql/bin   # PostgreSQL 16 的 bin 目录；或把 psql/pg_dump 放进 PATH
+python scripts/collect_evidence.py
+```
+
+脚本先定位 `psql` / `pg_dump`（找不到就立即报错退出，不会先跑完测试再留半截证据），
+再跑全量测试并导出 `evidence/tests.txt`、`evidence/pg-version.txt`、`evidence/pg-ddl.sql`。
+
 测试**不用 SQLite、不用 `create_all` 绕迁移**：会话级 `DROP/CREATE DATABASE` 后
 `alembic upgrade head`，每个用例前 `TRUNCATE` 全部业务表。原因是去重与批次闭合
 依赖的是数据库里的**唯一索引、部分索引与 CHECK 约束**，换成内存库就测不到真东西。

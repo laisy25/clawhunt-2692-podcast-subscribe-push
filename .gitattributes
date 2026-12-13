@@ -1,0 +1,4 @@
+# 统一 LF：证据文件由脚本强制写成 LF，避免 Windows 检出后变 CRLF 影响下游解析
+* text=auto eol=lf
+*.png binary
+*.jpg binary

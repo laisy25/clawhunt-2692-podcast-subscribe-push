@@ -1,0 +1,71 @@
+本机真实环境复跑记录（每步都用临时 initdb 的 PostgreSQL 16 实例，用完即停、即删）
+
+## 环境
+
+Windows 11 / Python 3.14.0 / pydantic 2.12.4 / pydantic-core 2.41.5 /
+psycopg 3.3.9 / SQLAlchemy 2.1.9 / Alembic 1.20.1 / FastAPI 0.141.1 / pytest 9.2.0
+
+数据库：临时 PostgreSQL 16.9（Windows x64，127.0.0.1 本机端口，trust 连接，UTF8 / C 排序）。
+不是 SQLite、不是内存库，也没有用 create_all 绕过迁移：测试库由用例会话级夹具
+DROP/CREATE 后执行 alembic upgrade head 建立，每例前 TRUNCATE。
+
+## 1) 全量测试 + 版本 + 真实 DDL（同一实例同一次运行产出）
+
+  initdb -D <tmp>/data -U postgres -A trust -E UTF8 --locale=C        # exit 0
+  # postgresql.conf 追加 port = 55499、listen_addresses = '127.0.0.1'，再
+  pg_ctl -D <tmp>/data -l server.log -w start                        # server started
+  psql ... -tAc "select version()"
+  # PostgreSQL 16.9, compiled by Visual C++ build 1943, 64-bit
+
+  python scripts/collect_evidence.py
+  # 已写入 evidence\tests.txt（2042 字符）
+  # 测试汇总：======================= 129 passed, 1 warning in 41.34s =======================
+  # 已写入 evidence\pg-version.txt（245 字符）
+  # 已写入 evidence\pg-ddl.sql（13774 字符）
+  # COLLECT_EXIT=0
+
+## 2) 四条验收各自单独跑（另一临时实例）
+
+  python -m pytest tests/test_publish_dedupe.py::test_second_publish_does_not_resend -q
+  # 1 passed, 1 warning in 1.62s   exit=0
+  python -m pytest tests/test_publish_dedupe.py::test_duplicate_trigger_does_not_resend -q
+  # 1 passed, 1 warning in 1.58s   exit=0
+  python -m pytest tests/test_quota_skip.py::test_zero_quota_user_is_skipped_without_api_call -q
+  # 1 passed, 1 warning in 1.54s   exit=0
+  python -m pytest tests/test_retry.py::test_5xx_retries_three_times_then_fails -q
+  # 1 passed, 1 warning in 1.49s   exit=0
+  python -m pytest tests/test_publish_dedupe.py::test_unpublish_mid_push_cancels_remaining -q
+  # 1 passed, 1 warning in 1.73s   exit=0
+  python -m pytest tests/test_rate_limit_integration.py -q
+  # 4 passed, 1 warning in 2.38s   exit=0
+
+## 3) 迁移单独往返（独立空库，证明 upgrade/downgrade 都能执行）
+
+  createdb podcast_push_2692_migrate
+  python -m alembic upgrade head      # MIG_UP_EXIT=0    Running upgrade  -> 2692a1
+  python -m alembic current           # MIG_CUR_EXIT=0   2692a1 (head)
+  python -m alembic downgrade base    # MIG_DOWN_EXIT=0  Running downgrade 2692a1 ->
+  python -m alembic upgrade head      # MIG_UP2_EXIT=0
+  # 业务表数量（排除 alembic_version）：MIG_TABLE_COUNT=6
+
+## 4) 真实 HTTP 转录（uvicorn 子进程 + 真实库）
+
+  python scripts/http_demo.py
+  # 首次上线：订阅者 5 人，其中 1 人额度为 0
+  # 首次批次：total=5 sent=4 skipped=1 status=completed
+  # 未下架就重复发布：状态机拒绝（409）
+  # 下架后重新上线：本次只应全部 skipped（不重复推送）
+  # 第二次批次：total=5 sent=0 skipped=5 status=completed
+  # HTTP_EXIT=0    已写入 evidence\http-transcript.txt
+
+## 5) 收尾（每步结束都执行）
+
+  pg_ctl -D <tmp>/data stop -m fast -w
+  # CLEANED_ROOT_EXISTS=False
+  # PORT_LISTENERS_AFTER_STOP=0
+
+## 结论
+
+全量 129 passed / exit 0；四条验收主用例各自单独 exit 0；迁移 upgrade→downgrade→upgrade
+三步全 0；临时实例与数据目录在每次采集后都停止并删除，端口无残留监听。
+原始输出见同目录 tests.txt、pg-version.txt、pg-ddl.sql、http-transcript.txt。

@@ -1,0 +1,11 @@
+测试库 PostgreSQL 版本与编码（psql 直查）：
+
+version
+PostgreSQL 16.9, compiled by Visual C++ build 1943, 64-bit
+(1 row)
+current_database | pg_encoding_to_char | datcollate | datctype
+podcast_push_2692_test | UTF8 | C | C
+(1 row)
+?column?
+plpgsql 1.0
+(1 row)

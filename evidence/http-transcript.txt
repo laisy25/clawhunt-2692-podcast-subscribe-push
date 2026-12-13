@@ -1,0 +1,246 @@
+# 真实 uvicorn 进程上的推送链路转录（数据全部虚构）
+# 时间：2026-12-13T03:22:03.177641+00:00
+# 数据库：podcast_push_2692_demo（alembic upgrade head 后由脚本造数）
+
+# 服务探活
+>>> GET /healthz
+<<< 200 OK
+{
+  "status": "ok",
+  "service": "podcast-push-2692",
+  "version": "1.0.0"
+}
+
+# 首次上线：订阅者 5 人，其中 1 人额度为 0
+>>> POST /api/podcast/episodes/bbbbbbbb-2692-4000-8000-000000000001/publish
+请求体: {"actor": "editor-001"}
+<<< 200 OK
+{
+  "episode": {
+    "id": "bbbbbbbb-2692-4000-8000-000000000001",
+    "org_id": "11111111-1111-1111-1111-111111111111",
+    "site_id": "22222222-2222-2222-2222-222222222222",
+    "show_id": "aaaaaaaa-2692-4000-8000-000000000001",
+    "show_title": "产业会客厅",
+    "slug": "ep-2026-12-pilot",
+    "title": "第一期：会员空间的产业连接方法论与落地路径复盘",
+    "guest_display_name": "嘉宾甲（虚构）",
+    "status": "published",
+    "publish_seq": 1,
+    "first_published_at": "2026-12-13T11:22:09.075502+08:00",
+    "published_at": "2026-12-13T11:22:09.075502+08:00",
+    "unpublished_at": null
+  },
+  "publish_seq": 1,
+  "batches": [
+    {
+      "batch_id": "3a7ee46d-3111-49f0-8f49-f8c76c99d5eb",
+      "episode_id": "bbbbbbbb-2692-4000-8000-000000000001",
+      "total": 5,
+      "sent": 4,
+      "failed": 0,
+      "skipped": 1,
+      "cancelled": 0,
+      "status": "completed"
+    }
+  ]
+}
+
+# 首次批次：total=5 sent=4 skipped=1 status=completed
+
+# 未下架就重复发布：状态机拒绝（409）
+>>> POST /api/podcast/episodes/bbbbbbbb-2692-4000-8000-000000000001/publish
+请求体: {"actor": "editor-001"}
+<<< 409 Conflict
+{
+  "error": {
+    "code": "episode_already_published",
+    "message": "节目已处于 published 状态（状态机拒绝重复发布）",
+    "details": {
+      "publish_seq": 1
+    }
+  }
+}
+
+# 下架
+>>> POST /api/podcast/episodes/bbbbbbbb-2692-4000-8000-000000000001/unpublish
+请求体: {"actor": "editor-001", "reason": "音频返工"}
+<<< 200 OK
+{
+  "episode": {
+    "id": "bbbbbbbb-2692-4000-8000-000000000001",
+    "org_id": "11111111-1111-1111-1111-111111111111",
+    "site_id": "22222222-2222-2222-2222-222222222222",
+    "show_id": "aaaaaaaa-2692-4000-8000-000000000001",
+    "show_title": "产业会客厅",
+    "slug": "ep-2026-12-pilot",
+    "title": "第一期：会员空间的产业连接方法论与落地路径复盘",
+    "guest_display_name": "嘉宾甲（虚构）",
+    "status": "unpublished",
+    "publish_seq": 1,
+    "first_published_at": "2026-12-13T11:22:09.075502+08:00",
+    "published_at": "2026-12-13T11:22:09.075502+08:00",
+    "unpublished_at": "2026-12-13T11:22:09.484814+08:00"
+  },
+  "status": "unpublished"
+}
+
+# 下架后重新上线：本次只应全部 skipped（不重复推送）
+>>> POST /api/podcast/episodes/bbbbbbbb-2692-4000-8000-000000000001/publish
+请求体: {"actor": "editor-001"}
+<<< 200 OK
+{
+  "episode": {
+    "id": "bbbbbbbb-2692-4000-8000-000000000001",
+    "org_id": "11111111-1111-1111-1111-111111111111",
+    "site_id": "22222222-2222-2222-2222-222222222222",
+    "show_id": "aaaaaaaa-2692-4000-8000-000000000001",
+    "show_title": "产业会客厅",
+    "slug": "ep-2026-12-pilot",
+    "title": "第一期：会员空间的产业连接方法论与落地路径复盘",
+    "guest_display_name": "嘉宾甲（虚构）",
+    "status": "published",
+    "publish_seq": 2,
+    "first_published_at": "2026-12-13T11:22:09.075502+08:00",
+    "published_at": "2026-12-13T11:22:09.491410+08:00",
+    "unpublished_at": null
+  },
+  "publish_seq": 2,
+  "batches": [
+    {
+      "batch_id": "d38ad9df-c246-4ab9-bd62-3c7005298fb7",
+      "episode_id": "bbbbbbbb-2692-4000-8000-000000000001",
+      "total": 5,
+      "sent": 0,
+      "failed": 0,
+      "skipped": 5,
+      "cancelled": 0,
+      "status": "completed"
+    }
+  ]
+}
+
+# 第二次批次：total=5 sent=0 skipped=5 status=completed
+
+# 批次查询：两个批次、四类计数
+>>> GET /api/podcast/episodes/bbbbbbbb-2692-4000-8000-000000000001/push-batches
+<<< 200 OK
+{
+  "episode_id": "bbbbbbbb-2692-4000-8000-000000000001",
+  "items": [
+    {
+      "batch_id": "3a7ee46d-3111-49f0-8f49-f8c76c99d5eb",
+      "episode_id": "bbbbbbbb-2692-4000-8000-000000000001",
+      "total": 5,
+      "sent": 4,
+      "failed": 0,
+      "skipped": 1,
+      "cancelled": 0,
+      "accounted": 5,
+      "status": "completed",
+      "trigger_source": "state_machine",
+      "started_at": "2026-12-13T11:22:09.233542+08:00",
+      "finished_at": "2026-12-13T11:22:09.462864+08:00"
+    },
+    {
+      "batch_id": "d38ad9df-c246-4ab9-bd62-3c7005298fb7",
+      "episode_id": "bbbbbbbb-2692-4000-8000-000000000001",
+      "total": 5,
+      "sent": 0,
+      "failed": 0,
+      "skipped": 5,
+      "cancelled": 0,
+      "accounted": 5,
+      "status": "completed",
+      "trigger_source": "state_machine",
+      "started_at": "2026-12-13T11:22:09.494949+08:00",
+      "finished_at": "2026-12-13T11:22:09.536809+08:00"
+    }
+  ]
+}
+
+# 明细查询：每条记录的最终状态
+>>> GET /api/podcast/episodes/bbbbbbbb-2692-4000-8000-000000000001/push-logs
+<<< 200 OK
+{
+  "episode_id": "bbbbbbbb-2692-4000-8000-000000000001",
+  "items": [
+    {
+      "user_id": "30c7a34d-bd42-57c3-8dd6-c8763d26766b",
+      "openid": "demo-openid-003",
+      "status": "sent",
+      "attempts": 1,
+      "error_code": null,
+      "errcode": null,
+      "msgid": "stub-msgid-000001",
+      "page_path": "pages/podcast/episode?slug=ep-2026-12-pilot&from=subscribe",
+      "batch_id": "3a7ee46d-3111-49f0-8f49-f8c76c99d5eb"
+    },
+    {
+      "user_id": "34904377-d6f0-5eff-b718-c8621c4349b5",
+      "openid": "demo-openid-002",
+      "status": "sent",
+      "attempts": 1,
+      "error_code": null,
+      "errcode": null,
+      "msgid": "stub-msgid-000002",
+      "page_path": "pages/podcast/episode?slug=ep-2026-12-pilot&from=subscribe",
+      "batch_id": "3a7ee46d-3111-49f0-8f49-f8c76c99d5eb"
+    },
+    {
+      "user_id": "8f1e7dde-9fb7-5507-be46-05e69ded7909",
+      "openid": "demo-openid-001",
+      "status": "sent",
+      "attempts": 1,
+      "error_code": null,
+      "errcode": null,
+      "msgid": "stub-msgid-000003",
+      "page_path": "pages/podcast/episode?slug=ep-2026-12-pilot&from=subscribe",
+      "batch_id": "3a7ee46d-3111-49f0-8f49-f8c76c99d5eb"
+    },
+    {
+      "user_id": "dc5eb674-145d-5a05-aa69-f729ca8e278e",
+      "openid": "demo-openid-005",
+      "status": "skipped",
+      "attempts": 0,
+      "error_code": "quota_exhausted",
+      "errcode": null,
+      "msgid": null,
+      "page_path": "pages/podcast/episode?slug=ep-2026-12-pilot&from=subscribe",
+      "batch_id": "3a7ee46d-3111-49f0-8f49-f8c76c99d5eb"
+    },
+    {
+      "user_id": "dc6c6ccd-42d7-5925-b6ba-a6d1b1d818e3",
+      "openid": "demo-openid-004",
+      "status": "sent",
+      "attempts": 1,
+      "error_code": null,
+      "errcode": null,
+      "msgid": "stub-msgid-000004",
+      "page_path": "pages/podcast/episode?slug=ep-2026-12-pilot&from=subscribe",
+      "batch_id": "3a7ee46d-3111-49f0-8f49-f8c76c99d5eb"
+    }
+  ]
+}
+
+# worker 排空事件（此时已无待处理事件）
+>>> POST /api/podcast/push/drain?limit=5
+<<< 200 OK
+{
+  "handled": 0,
+  "pending_remaining": 0,
+  "batches": []
+}
+
+# 不存在的节目（404）
+>>> POST /api/podcast/episodes/e0614264-8f96-44c3-9edd-0a801cb79f62/publish
+请求体: {"actor": "editor-001"}
+<<< 404 Not Found
+{
+  "error": {
+    "code": "episode_not_found",
+    "message": "节目不存在或已删除"
+  }
+}
+
+# uvicorn 已停止（pid=4308）
